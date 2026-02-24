@@ -9,11 +9,9 @@ jobs:
     runs-on: ubuntu-latest
 
     steps:
-      # Checkout repository
       - name: Checkout repository
         uses: actions/checkout@v4
 
-      # Set up Conda using Miniforge (stable)
       - name: Set up Miniforge (Conda)
         uses: conda-incubator/setup-miniconda@v3
         with:
@@ -23,8 +21,7 @@ jobs:
           activate-environment: diversity
           auto-update-conda: true
 
-      # Show environment info (debug visibility)
-      - name: Show Python and environment info
+      - name: Show environment info
         shell: bash -l {0}
         run: |
           python -V
@@ -32,14 +29,6 @@ jobs:
           conda info
           conda list
 
-      # Install pytaxonkit explicitly (CI fix)
-      - name: Install pytaxonkit
-        shell: bash -l {0}
-        run: |
-          python -m pip install --upgrade pip
-          pip install pytaxonkit
-
-      # Run tests
       - name: Run pytest
         shell: bash -l {0}
         env:
