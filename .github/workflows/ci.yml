@@ -12,29 +12,24 @@ jobs:
       - name: Checkout repository
         uses: actions/checkout@v4
 
-      - name: Set up Miniconda (Conda env from environment.yml)
+      # Use Miniforge (conda-forge) ###other dont work!!!
+      - name: Set up Miniforge (Conda)
         uses: conda-incubator/setup-miniconda@v3
         with:
-          miniforge-variant: Mambaforge
+          miniforge-version: latest
           use-mamba: true
           environment-file: environment.yml
           activate-environment: diversity
           auto-update-conda: true
 
-      # Optional: show environment for debugging
       - name: Show Python and installed packages
         shell: bash -l {0}
         run: |
           python -V
           which python
-          pip -V
           conda info
           conda list
 
-      # IMPORTANT:
-      # We do NOT "pip install -e ." here, because editable install can fail
-      # if pyproject.toml packaging metadata is incomplete.
-      # Instead we run tests directly against the repository using PYTHONPATH=.
       - name: Run pytest
         shell: bash -l {0}
         env:
