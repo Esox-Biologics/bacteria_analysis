@@ -25,7 +25,10 @@ jobs:
         run: |
           python -m pip install --upgrade pip
           pip install -e .
-
+      - name: Install pytaxonkit (optional)
+        shell: bash -l {0}
+        run: |
+          pip install pytaxonkit
       - name: Run tests
         shell: bash -l {0}
         run: |
