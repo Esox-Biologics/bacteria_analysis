@@ -21,14 +21,6 @@ jobs:
           activate-environment: diversity
           auto-update-conda: true
 
-      - name: Show environment info
-        shell: bash -l {0}
-        run: |
-          python -V
-          which python
-          conda info
-          conda list
-
       - name: Run pytest
         shell: bash -l {0}
         env:
