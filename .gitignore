@@ -1,0 +1,31 @@
+# don't want to upload it
+# Python
+__pycache__/
+*.py[cod]
+*.pyo
+*.pyd
+
+# Packaging/build artifacts
+*.egg-info/
+dist/
+build/
+
+# Environments
+.venv/
+venv/
+env/
+
+# Outputs
+diversity_out/
+results/
+out/
+plots/
+
+# Large/local databases and caches
+taxdump/
+*.dmp
+*.taxonkit*
+
+# OS
+.DS_Store
+Thumbs.dbThumbs.db
