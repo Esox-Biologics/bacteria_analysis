@@ -1,8 +1,6 @@
 name: diversity
 channels:
   - conda-forge
-  - defaults
-
 dependencies:
   - python=3.11
   - numpy
@@ -13,6 +11,3 @@ dependencies:
   - matplotlib
   - pytest
   - pip
-
-  - pip:
-      - pytaxonkit
