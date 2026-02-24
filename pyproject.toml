@@ -1,0 +1,17 @@
+[build-system]
+requires = ["setuptools>=64"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "bacteria"
+dependencies = [
+  "numpy",
+  "pandas",
+  "scipy",
+  "scikit-bio",
+  "matplotlib",
+  "seaborn",
+]
+
+[tool.setuptools]
+packages = ["bacteria"]
