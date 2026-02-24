@@ -1,0 +1,14 @@
+name: diversity
+channels:
+  - conda-forge
+  - bioconda
+dependencies:
+  - python=3.11
+  - numpy
+  - pandas
+  - scipy
+  - scikit-bio
+  - seaborn
+  - matplotlib
+  - pytest
+  - pytaxonkit
