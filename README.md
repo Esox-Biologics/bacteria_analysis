@@ -11,6 +11,16 @@ The pipeline performs:
 The primary goal is to compare microbial diversity across time and between experimental conditions (e.g. pre-fish vs post-fish).
 
 ---
+## Reproducible Environment
+
+This project includes an `environment.yml` file that defines all required software dependencies.
+
+This ensures that all collaborators use the same:
+- Python version
+- Library versions
+- Statistical implementations
+
+To create the environment:
 
 ## Inputs
 
