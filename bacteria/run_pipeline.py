@@ -1,9 +1,12 @@
 # bacteria/run_pipeline.py
+# bacteria/run_pipeline.py
 from __future__ import annotations
 
 import argparse
 import os
+from collections import defaultdict
 
+import numpy as np
 import pandas as pd
 
 from bacteria.alpha import alpha_from_counts, summarize_replicates
@@ -19,33 +22,43 @@ def parse_args():
     p = argparse.ArgumentParser(
         description="Bacteria diversity pipeline (taxonomy + pseudo-rarefaction + alpha/beta)."
     )
-    p.add_argument("--input_folder", required=True, help="Folder of per-sample CSV tables")
+    p.add_argument(
+        "--input_folder",
+        required=True,
+        help="Folder of per-sample CSV tables (e.g., 10.csv, 11.csv...)",
+    )
     p.add_argument(
         "--metadata_file",
         required=True,
-        help="CSV with sample_id, site, collection_date, pre_or_post_fish (and any other columns)",
+        help="CSV with at least: sample_id, site, collection_date, pre_or_post_fish",
     )
     p.add_argument("--outdir", required=True, help="Output folder")
-    p.add_argument("--n_reps", type=int, default=50, help="Number of pseudo-rarefaction replicates")
+    p.add_argument(
+        "--n_reps",
+        type=int,
+        default=50,
+        help="Number of pseudo-rarefaction replicates per sample (for CI)",
+    )
     p.add_argument("--seed", type=int, default=1, help="Random seed")
 
     mode = p.add_mutually_exclusive_group(required=True)
-    mode.add_argument("--auto", action="store_true", help="Use min total bases across samples as threshold")
+    mode.add_argument("--auto", action="store_true", help="Use min total bases across samples")
     mode.add_argument("--threshold", type=int, help="User-defined threshold (e.g., 1000000000)")
+
     return p.parse_args()
 
 
 def mean_matrix(mats: list[pd.DataFrame]) -> pd.DataFrame:
     """
-    Align columns across replicate matrices, then take mean per (sample_id, taxon).
-    mats must be wide tables with sample_id + taxa columns.
+    Align columns across replicate matrices, then take mean per sample_id.
+    mats are wide tables with columns: sample_id + taxa columns.
     """
     if not mats:
-        raise ValueError("No matrices provided")
+        raise ValueError("No matrices provided to mean_matrix().")
 
     all_cols = sorted({c for m in mats for c in m.columns})
     if "sample_id" not in all_cols:
-        raise ValueError("Matrices must include sample_id")
+        raise ValueError("Matrices must include sample_id column")
 
     aligned = []
     for m in mats:
@@ -61,13 +74,32 @@ def mean_matrix(mats: list[pd.DataFrame]) -> pd.DataFrame:
     return out
 
 
+def _alpha_from_sample_long(sample_long: pd.DataFrame, level: str) -> dict[str, float]:
+    """
+    Compute alpha metrics from one sample's long table for a given level.
+    level in {"species","genus"}.
+    """
+    if level not in {"species", "genus"}:
+        raise ValueError("level must be 'species' or 'genus'")
+
+    counts = (
+        sample_long.groupby(level, dropna=False)["subsampled_bases"]
+        .sum()
+        .to_numpy(dtype=float)
+    )
+    return alpha_from_counts(counts)
+
+
 def main():
     args = parse_args()
+    if args.n_reps <= 0:
+        raise SystemExit("--n_reps must be > 0")
+
     os.makedirs(args.outdir, exist_ok=True)
     plots_dir = os.path.join(args.outdir, "plots")
     os.makedirs(plots_dir, exist_ok=True)
 
-    # Metadata
+    # Load metadata
     meta = pd.read_csv(args.metadata_file, dtype={"sample_id": str})
     meta["sample_id"] = meta["sample_id"].astype(str)
 
@@ -87,60 +119,62 @@ def main():
         threshold = int(args.threshold)
         print(f"[FIXED] threshold = {threshold}")
 
-    # Taxonomy (single call)
-    all_taxids = sorted({tid for s in sample_objs for tid in s.df["tax_id"].astype(str).unique().tolist()})
+    # Taxonomy lookup (single call)
+    all_taxids = sorted(
+        {tid for s in sample_objs for tid in s.df["tax_id"].astype(str).unique().tolist()}
+    )
     lineage_df = taxids_to_lineage(all_taxids)
     lineage_df["genus"] = lineage_df["genus"].fillna("Unclassified")
     lineage_df["species"] = lineage_df["species"].fillna("Unclassified")
 
-    # Containers
-    species_alpha_rep: dict[str, list[dict]] = {}
-    genus_alpha_rep: dict[str, list[dict]] = {}
-    species_matrices: list[pd.DataFrame] = []
-    genus_matrices: list[pd.DataFrame] = []
+    # Store alpha replicates per sample_id
+    species_alpha_rep: dict[str, list[dict]] = defaultdict(list)
+    genus_alpha_rep: dict[str, list[dict]] = defaultdict(list)
 
-    # Replicates
-    for rep in range(args.n_reps):
-        long_rows = []
+    # For beta mean matrices across replicates:
+    # rep_index -> list of long tables (one per sample)
+    rep_long_rows: dict[int, list[pd.DataFrame]] = {i: [] for i in range(args.n_reps)}
 
-        for s in sample_objs:
-            try:
-                rare = pseudo_rarefy_replicates(
-                    s.df, threshold=threshold, n_reps=1, seed=args.seed + rep
-                )[0]
-            except ValueError as e:
-                print(f"[SKIP] sample {s.sample_id}: {e}")
-                continue
+    # Process samples (generate all replicates per sample)
+    kept_samples = 0
+    for s in sample_objs:
+        try:
+            reps = pseudo_rarefy_replicates(
+                s.df, threshold=threshold, n_reps=args.n_reps, seed=args.seed + int(s.sample_id) if s.sample_id.isdigit() else args.seed
+            )
+        except ValueError as e:
+            print(f"[SKIP] sample {s.sample_id}: {e}")
+            continue
 
+        kept_samples += 1
+
+        # For each replicate, annotate taxonomy, build long table, compute alpha for that sample
+        for rep_i, rare in enumerate(reps):
             rare = rare.merge(lineage_df, on="tax_id", how="left")
             rare["genus"] = rare["genus"].fillna("Unclassified")
             rare["species"] = rare["species"].fillna("Unclassified")
-            long_rows.append(build_long_table(s.sample_id, rare))
 
-        if not long_rows:
-            raise SystemExit("All samples were skipped (threshold too high?).")
+            long_df = build_long_table(s.sample_id, rare)  # columns: genus,species,subsampled_bases,sample_id
+            rep_long_rows[rep_i].append(long_df)
 
-        long_df = pd.concat(long_rows, ignore_index=True)
+            # Alpha (per sample, per replicate) from this sample's long_df
+            species_alpha_rep[s.sample_id].append(_alpha_from_sample_long(long_df, "species"))
+            genus_alpha_rep[s.sample_id].append(_alpha_from_sample_long(long_df, "genus"))
 
-        species_mat = build_matrix(long_df, "species")
-        genus_mat = build_matrix(long_df, "genus")
-        species_matrices.append(species_mat)
-        genus_matrices.append(genus_mat)
+        print(f"Processed sample {s.sample_id} with {args.n_reps} replicates")
 
-        for mat, store in [(species_mat, species_alpha_rep), (genus_mat, genus_alpha_rep)]:
-            taxa_cols = [c for c in mat.columns if c != "sample_id"]
-            for _, row in mat.iterrows():
-                sid = str(row["sample_id"])
-                counts = row[taxa_cols].to_numpy(dtype=float)
-                metrics = alpha_from_counts(counts)
-                store.setdefault(sid, []).append(metrics)
-
-        print(f"Replicate {rep+1}/{args.n_reps} done")
+    if kept_samples == 0:
+        raise SystemExit("All samples were skipped (threshold too high?).")
 
     # Summarise alpha (mean + 95% CI)
-    species_summary = pd.DataFrame([summarize_replicates(v, k) for k, v in species_alpha_rep.items()])
-    genus_summary = pd.DataFrame([summarize_replicates(v, k) for k, v in genus_alpha_rep.items()])
+    species_summary = pd.DataFrame(
+        [summarize_replicates(rows, sid) for sid, rows in species_alpha_rep.items()]
+    )
+    genus_summary = pd.DataFrame(
+        [summarize_replicates(rows, sid) for sid, rows in genus_alpha_rep.items()]
+    )
 
+    # Merge metadata
     species_out = species_summary.merge(meta, on="sample_id", how="left")
     genus_out = genus_summary.merge(meta, on="sample_id", how="left")
 
@@ -151,16 +185,32 @@ def main():
     print("Saved:", species_alpha_file)
     print("Saved:", genus_alpha_file)
 
-    # Replicate-mean matrices for beta
-    species_mean = mean_matrix(species_matrices)
-    genus_mean = mean_matrix(genus_matrices)
+    # Build replicate matrices for beta, then mean across replicates
+    species_mats: list[pd.DataFrame] = []
+    genus_mats: list[pd.DataFrame] = []
+
+    for rep_i in range(args.n_reps):
+        rows = rep_long_rows.get(rep_i, [])
+        if not rows:
+            continue
+        long_df = pd.concat(rows, ignore_index=True)
+        species_mats.append(build_matrix(long_df, "species"))
+        genus_mats.append(build_matrix(long_df, "genus"))
+
+    if not species_mats or not genus_mats:
+        raise SystemExit("No replicate matrices could be built (unexpected).")
+
+    species_mean = mean_matrix(species_mats)
+    genus_mean = mean_matrix(genus_mats)
 
     species_matrix_file = os.path.join(args.outdir, "species_matrix_mean.csv")
     genus_matrix_file = os.path.join(args.outdir, "genus_matrix_mean.csv")
     species_mean.to_csv(species_matrix_file, index=False)
     genus_mean.to_csv(genus_matrix_file, index=False)
+    print("Saved:", species_matrix_file)
+    print("Saved:", genus_matrix_file)
 
-    # Plots
+    # Plots: violins + time series (alpha)
     for level_name, df in [("species", species_out), ("genus", genus_out)]:
         for metric in ["shannon", "simpson", "observed_otus", "pielou_e", "fisher_alpha"]:
             y = f"{metric}_mean"
@@ -184,7 +234,7 @@ def main():
                 title=f"{metric} ({level_name}) over time (mean ± 95% CI)",
             )
 
-    # Beta diversity distance-to-baseline
+    # Beta diversity time-series (distance to baseline)
     for level_name, mat in [("species", species_mean), ("genus", genus_mean)]:
         beta_df = distance_to_baseline(
             matrix=mat,
@@ -197,7 +247,7 @@ def main():
         beta_df.to_csv(beta_out, index=False)
         print("Saved:", beta_out)
 
-    print("Done.")
+    print("completed")
 
 
 if __name__ == "__main__":
