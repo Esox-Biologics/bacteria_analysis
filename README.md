@@ -69,10 +69,29 @@ Each file contains:
 
 ### Beta Diversity
 
-- `beta_distance_to_baseline_species_braycurtis.csv`
-- `beta_distance_to_baseline_genus_braycurtis.csv`
+## Beta diversity (ordination + temporal kinetics)
 
-These files contain Bray–Curtis distances from each sample to its earliest timepoint within each site × treatment group.
+This project computes beta diversity using multiple distance metrics and produces:
+
+- NMDS ordination (stress + PERMANOVA)
+- PCoA ordination (% variance explained + PERMANOVA)
+- Temporal kinetics per metric:
+  - distance-to-baseline over time (site 1 and site 2 as dashed lines; mean across sites as solid line)
+  - distance-to-previous over time (same line styling)
+- Temporal trajectory analysis in PCoA space (arrows over time + summary statistics)
+
+### Supported beta metrics
+- Bray–Curtis (`braycurtis`)
+- Jaccard presence/absence (`jaccard`)
+- Canberra (`canberra`)
+- Euclidean after Hellinger transform (`euclidean_hellinger`)
+
+### Inputs
+- A wide abundance matrix CSV (rows = sample_id, columns = taxa; values = bases/counts), e.g.:
+  - `diversity_out/species_matrix_mean.csv`
+  - `diversity_out/genus_matrix_mean.csv`
+- A metadata CSV with at least:
+  - `sample_id`, `site`, `collection_date`, `pre_or_post_fish`
 
 ### Abundance Matrices
 
