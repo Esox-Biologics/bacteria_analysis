@@ -1,7 +1,7 @@
 # bacteria/rarefaction.py
+# bacteria/rarefaction.py
 from __future__ import annotations
 
-from dataclasses import dataclass
 from typing import Iterable, List
 
 import numpy as np
@@ -14,26 +14,12 @@ from bacteria.templates import compute_bases, total_bases_from_table
 def choose_threshold_auto(sample_tables: Iterable[pd.DataFrame]) -> int:
     """
     Auto threshold = minimum total bases across provided samples.
-
-    Parameters
-    ----------
-    sample_tables : Iterable[pd.DataFrame]
-        Each DataFrame must contain reference_length and average_depth_full_reference.
-
-    Returns
-    -------
-    int
-        Minimum total bases across samples.
-
-    Raises
-    ------
-    ValueError if no valid samples or min <= 0.
     """
     totals: List[int] = []
     for df in sample_tables:
-        t = total_bases_from_table(df)
+        t = int(total_bases_from_table(df))
         if t > 0:
-            totals.append(int(t))
+            totals.append(t)
 
     if not totals:
         raise ValueError("No samples with total_bases > 0; cannot choose auto threshold.")
@@ -41,17 +27,34 @@ def choose_threshold_auto(sample_tables: Iterable[pd.DataFrame]) -> int:
     thr = min(totals)
     if thr <= 0:
         raise ValueError("Auto threshold computed as <= 0; check inputs.")
-    return int(thr)
+    return thr
+
+
+def _as_int_bases(df: pd.DataFrame) -> np.ndarray:
+    """
+    Compute an integer, nonnegative bases vector suitable for multivariate_hypergeom.
+
+    Important: returns a WRITEABLE numpy array (copy=True), because pandas may provide
+    a read-only view in some environments.
+    """
+    bases = compute_bases(df)  # float series, already clipped nonnegative in templates.py
+    # floor to ensure category sizes are integers
+    bases_int = np.floor(bases.to_numpy(dtype=np.float64, copy=True)).astype(np.int64, copy=False)
+    # ensure nonnegative and writeable
+    arr = np.array(bases_int, dtype=np.int64, copy=True)
+    # clip without in-place fancy assignment (safer)
+    arr = np.maximum(arr, 0)
+    return arr
 
 
 def pseudo_rarefy_one(df: pd.DataFrame, threshold: int, rng: np.random.Generator) -> pd.DataFrame:
     """
-    Pseudo-rarefy ONE sample with multivariate hypergeometric sampling without replacement.
+    Pseudo-rarefy ONE sample with multivariate hypergeometric sampling (without replacement).
 
-    Returns a copy of df with:
+    Returns df with columns:
       - bases (int)
       - subsampled_bases (int)
-      - subsampled_relative_abundance (float, % of threshold)
+      - subsampled_relative_abundance (% of threshold)
     """
     if threshold <= 0:
         raise ValueError("threshold must be > 0")
@@ -59,24 +62,23 @@ def pseudo_rarefy_one(df: pd.DataFrame, threshold: int, rng: np.random.Generator
     out = df.copy()
     out["tax_id"] = out["tax_id"].astype(str)
 
-    out["bases"] = compute_bases(out, rounding="floor")
-    bases = out["bases"].to_numpy(dtype=np.int64)
-
+    bases = _as_int_bases(out)
     total = int(bases.sum())
+
     if total <= 0:
         raise ValueError("Total bases is zero; check inputs.")
 
     if threshold > total:
         raise ValueError(f"threshold ({threshold}) > total bases in sample ({total}).")
 
-    # Draw a single vector of counts summing to threshold
     draw = multivariate_hypergeom(bases, threshold).rvs(random_state=rng)
-    draw = np.asarray(draw).reshape(-1)  # (1,k) -> (k,) if needed
+    draw = np.asarray(draw).reshape(-1)  # handle (1,k) -> (k,)
 
     if draw.shape[0] != bases.shape[0]:
         raise ValueError(f"Unexpected draw shape {draw.shape}; expected {(bases.shape[0],)}")
 
-    out["subsampled_bases"] = draw.astype(np.int64)
+    out["bases"] = bases
+    out["subsampled_bases"] = draw.astype(np.int64, copy=False)
     out["subsampled_relative_abundance"] = (out["subsampled_bases"] / float(threshold)) * 100.0
     return out
 
@@ -94,11 +96,10 @@ def pseudo_rarefy_replicates(
     if n_reps <= 0:
         raise ValueError("n_reps must be > 0")
 
+    rng = np.random.default_rng(int(seed))
     reps: List[pd.DataFrame] = []
-    base_rng = np.random.default_rng(seed)
 
-    # independent streams
     for _ in range(n_reps):
-        rng = np.random.default_rng(base_rng.integers(0, 2**63 - 1))
         reps.append(pseudo_rarefy_one(df, threshold=threshold, rng=rng))
+
     return reps
