@@ -11,7 +11,7 @@ The pipeline performs:
 The primary goal is to compare microbial diversity across time and between experimental conditions (e.g. pre-fish vs post-fish).
 
 ---
-## Reproducible Environment
+## Environment
 
 This project includes an `environment.yml` file that defines all required software dependencies.
 
@@ -140,6 +140,43 @@ Unit tests are implemented using `pytest`.
 
 To run tests: pytest
 
+## Unifrac analysis
+UniFrac distances are computed based on the GTDB bacterial reference tree (bac120, release r226).
+
+Two variants are calculated:
+
+Weighted UniFrac – abundance-weighted phylogenetic dissimilarity
+
+Unweighted UniFrac – presence/absence phylogenetic dissimilarity
+
+###Mapping strategy
+
+Input data contain NCBI tax_ids. For UniFrac computation:
+
+NCBI tax_ids are resolved to species-level names.
+
+Species names are mapped to GTDB representative genomes using bac120_metadata_r226.tsv.gz.
+
+Abundances are aggregated to GTDB representative genome IDs.
+
+Only taxa that successfully match tips in the GTDB tree (bac120_r226.tree.gz) are retained.
+
+Higher-level assignments (e.g., family-level taxa) and ambiguous “uncultured bacterium” entries are excluded from the UniFrac analysis. A mapping report is generated indicating the fraction of total bases retained after phylogenetic mapping.
+
+###Outputs
+
+For both weighted and unweighted UniFrac, the pipeline produces:
+
+-Distance matrices
+
+-PCoA ordination plots
+
+-Distance-to-baseline time-series plots
+
+-Distance-to-previous time-series plots
+
+-Temporal trajectory analysis (path length, net displacement)
+
 ## Necessary tools
 
 - Python 3.11
@@ -151,3 +188,67 @@ To run tests: pytest
 - matplotlib
 - pytaxonkit
 - pytest
+
+## Python  commands fo running of the codes
+**###data processing + alpha-diversity + beta-diversity**
+python bacteria/beta_diversity_pipeline.py \
+  --matrix_csv diversity_out/species_matrix_mean.csv \
+  --metadata_csv sample_metadata.csv \
+  --outdir diversity_out/beta \
+  --metrics braycurtis jaccard canberra euclidean \
+  --make_nmds \
+  --make_pcoa \
+  --make_timeseries \
+  --make_trajectory
+
+  Argument	      Description
+--matrix_csv	    Species or genus matrix
+--metadata_csv	  Sample metadata
+--outdir	        Output directory
+--metrics	        Space-separated list of metrics
+--make_nmds	      Produce NMDS plots
+--make_pcoa	      Produce PCoA plots
+--make_timeseries	Produce distance-over-time plots
+--make_trajectory	Perform trajectory analysis
+
+**###UniFrac analysis [used only at the level of species]**
+Argument	Description
+--matrix_csv	Species or genus matrix
+--metadata_csv	Sample metadata
+--outdir	Output directory
+--metrics	Space-separated list of metrics
+--make_nmds	Produce NMDS plots
+--make_pcoa	Produce PCoA plots
+--make_timeseries	Produce distance-over-time plots
+--make_trajectory	Perform trajectory analysis
+
+Argument	              Description
+--species_matrix_csv	  Species-level abundance matrix
+--metadata_csv	        Metadata CSV
+--gtdb_metadata_tsv_gz	GTDB bac120 metadata file
+--gtdb_tree	            GTDB bac120 tree (.tree or .tree.gz)
+--outdir	              Output directory
+--no_weighted	          Skip weighted UniFrac
+--no_unweighted	        Skip unweighted UniFrac
+--chunk_size	          Chunk size for reading metadata
+--make_pcoa	            Generate PCoA plots
+
+
+**###Project structure graph**
+bacteria_analysis/
+│
+├── bacteria/
+│   ├── run_pipeline.py
+│   ├── beta_diversity_pipeline.py
+│   ├── gtdb_unifrac.py
+│   ├── rarefaction.py
+│   ├── alpha.py
+│   └── ...
+│
+├── gtdb_r226/
+│   ├── bac120_metadata_r226.tsv.gz
+│   └── bac120_r226.tree.gz
+│
+├── sample_metadata.csv
+├── relative_abundance_tables/
+└── README.md
