@@ -50,9 +50,9 @@ Create and activate a conda environment.
 
 ### Run tests
 ## Running the Pipeline
-## Rarefaction Options: automatic threshold (--auto) and user-defined threshold (--threshold XXXXXX) [last case: e.g. XXXXXX 1000000000, where XXXXXX is the number of bases]
+## Rarefaction Options
+automatic threshold (--auto) and user-defined threshold (--threshold XXXXXX) [last case: e.g. XXXXXX 1000000000, where XXXXXX is the number of bases]
 Rarefaction uses a multivariate hypergeometric distribution (sampling without replacement), which preserves finite sequencing depth and prevents artificial inflation of low-abundance taxa.
----
 ## Outputs
 
 The pipeline generates the following outputs in the output directory: 
