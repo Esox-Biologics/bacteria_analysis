@@ -10,7 +10,7 @@ import numpy as np
 import pandas as pd
 
 from bacteria.alpha import alpha_from_counts, summarize_replicates
-from bacteria.beta_timeseries import distance_to_baseline
+from bacteria.beta_diversity_pipeline import run_beta_pipeline
 from bacteria.matrices import build_long_table, build_matrix
 from bacteria.plotting import save_time_series_with_ci, save_violin_with_points
 from bacteria.rarefaction import choose_threshold_auto, pseudo_rarefy_replicates
@@ -40,6 +40,16 @@ def parse_args():
         help="Number of pseudo-rarefaction replicates per sample (for CI)",
     )
     p.add_argument("--seed", type=int, default=1, help="Random seed")
+
+    p.add_argument("--run_beta", action="store_true", help="Run beta diversity pipeline on mean matrices.")
+p.add_argument(
+    "--beta_metrics",
+    nargs="+",
+    default=["braycurtis", "jaccard", "canberra", "euclidean_hellinger"],
+    help="Beta metrics to run (space-separated)."
+)
+p.add_argument("--permutations", type=int, default=999, help="PERMANOVA permutations for beta diversity.")
+p.add_argument("--label_max_points", type=int, default=250, help="Max points to label in ordinations.")
 
     mode = p.add_mutually_exclusive_group(required=True)
     mode.add_argument("--auto", action="store_true", help="Use min total bases across samples")
