@@ -1,82 +1,152 @@
 # bacteria/rarefaction.py
-# bacteria/templates.py
 from __future__ import annotations
 
-import glob
-import os
+import math
 from dataclasses import dataclass
+from typing import List
 
+import numpy as np
 import pandas as pd
+from scipy.stats import multivariate_hypergeom
+
+from bacteria.templates import compute_bases
 
 
-# ============================================================
-# DATA STRUCTURE
-# ============================================================
-
-@dataclass
-class SampleTable:
-    sample_id: str
-    df: pd.DataFrame
+MAX_HYPERGEOM_POP = 1_000_000_000  # SciPy/numpy internal constraint in practice
 
 
-# ============================================================
-# FILE UTILITIES
-# ============================================================
-
-def list_sample_files(folder: str, pattern: str = "*.csv") -> list[str]:
+def _safe_int_bases(df: pd.DataFrame) -> np.ndarray:
     """
-    Return sorted list of sample CSV files in a folder.
+    Return sanitized nonnegative int64 bases vector.
+    Uses compute_bases() which should prefer absolute 'bases' if present.
     """
-    files = glob.glob(os.path.join(folder, pattern))
-    files = sorted(files)
-    return files
+    b = compute_bases(df)
+    b = pd.to_numeric(b, errors="coerce").fillna(0)
+    b = b.clip(lower=0)
+    # floor to int to avoid decimals
+    arr = np.floor(b.to_numpy(dtype=float)).astype(np.int64)
+    arr[arr < 0] = 0
+    return arr
 
 
-def load_sample_table(filepath: str) -> SampleTable:
+@dataclass(frozen=True)
+class RarefactionScaling:
+    scale_factor: int
+    threshold_scaled: int
+    total_scaled: int
+
+
+def _choose_scaling(total: int, threshold: int) -> RarefactionScaling:
     """
-    Load one per-sample CSV table.
-    Sample ID is derived from filename (e.g. 11.csv -> '11').
+    Choose integer scale so total_scaled <= MAX_HYPERGEOM_POP.
+    threshold is scaled by the same factor (floor).
     """
-    filename = os.path.basename(filepath)
-    sample_id = os.path.splitext(filename)[0]
+    if total <= 0:
+        raise ValueError("Total bases <= 0; cannot rarefy.")
+    if threshold <= 0:
+        raise ValueError("threshold must be > 0")
+    if threshold > total:
+        raise ValueError(f"threshold ({threshold}) > total bases ({total})")
 
-    df = pd.read_csv(filepath)
+    if total <= MAX_HYPERGEOM_POP:
+        return RarefactionScaling(scale_factor=1, threshold_scaled=threshold, total_scaled=total)
 
-    if "tax_id" not in df.columns:
-        raise ValueError(f"{filename} does not contain 'tax_id' column.")
+    scale = int(math.ceil(total / MAX_HYPERGEOM_POP))
+    total_scaled = int(total // scale)
+    thr_scaled = int(threshold // scale)
 
-    df["tax_id"] = df["tax_id"].astype(str)
+    # ensure threshold_scaled is at least 1
+    if thr_scaled <= 0:
+        thr_scaled = 1
 
-    return SampleTable(sample_id=sample_id, df=df)
+    # safety: cannot sample more than total_scaled
+    if thr_scaled > total_scaled:
+        thr_scaled = total_scaled
+
+    return RarefactionScaling(scale_factor=scale, threshold_scaled=thr_scaled, total_scaled=total_scaled)
 
 
-# ============================================================
-# BASE COMPUTATION
-# ============================================================
-
-def compute_bases(df: pd.DataFrame) -> pd.Series:
+def pseudo_rarefy_one(df: pd.DataFrame, threshold: int, rng: np.random.Generator) -> pd.DataFrame:
     """
-    Return per-row absolute bases as nonnegative integers (int64).
+    Pseudorarefy ONE sample using multivariate hypergeometric (sampling without replacement).
 
-    Priority:
-      1) If a 'bases' column exists, use it (absolute bases).
-      2) Else compute: reference_length * average_depth_full_reference.
+    Important: SciPy hypergeom is unstable/invalid when total population > ~1e9.
+    We automatically downscale bases (and threshold) by an integer factor when needed.
     """
-    if "bases" in df.columns:
-        bases = pd.to_numeric(df["bases"], errors="coerce").fillna(0.0)
-    else:
-        if "reference_length" not in df.columns or "average_depth_full_reference" not in df.columns:
+    out = df.copy()
+    out["tax_id"] = out["tax_id"].astype(str)
+
+    bases = _safe_int_bases(out)
+    total = int(bases.sum())
+    if total <= 0:
+        raise ValueError("Total bases is zero; check inputs.")
+
+    scaling = _choose_scaling(total=total, threshold=threshold)
+
+    if scaling.scale_factor > 1:
+        # downscale counts to satisfy SciPy limit
+        bases_scaled = (bases // scaling.scale_factor).astype(np.int64)
+
+        # guard against all-zero after scaling
+        if int(bases_scaled.sum()) <= 0:
             raise ValueError(
-                "Need either 'bases' column or ('reference_length' and 'average_depth_full_reference')."
+                f"All bases became 0 after scaling by {scaling.scale_factor}. "
+                "This indicates extremely small counts or an upstream issue."
             )
-        bases = (
-            pd.to_numeric(df["reference_length"], errors="coerce").fillna(0.0)
-            * pd.to_numeric(df["average_depth_full_reference"], errors="coerce").fillna(0.0)
-        )
 
-    bases = bases.clip(lower=0.0)
+        # If some taxa become 0 after scaling, that's OK; sampling will just ignore them.
+        draw_scaled = multivariate_hypergeom(bases_scaled, scaling.threshold_scaled).rvs(random_state=rng)
+        draw_scaled = np.asarray(draw_scaled).reshape(-1).astype(np.int64)
 
-    # convert to safe integer counts
-    bases_int = bases.fillna(0.0).astype("float64").apply(lambda x: int(x) if x > 0 else 0)
+        # compute RA on the scaled draw (composition-preserving)
+        out["bases"] = bases
+        out["subsampled_bases"] = draw_scaled  # note: scaled units
+        out["subsampled_relative_abundance"] = (out["subsampled_bases"] / float(scaling.threshold_scaled)) * 100.0
 
-    return bases_int.astype("int64")
+        # helpful metadata columns for transparency/debugging
+        out["rarefaction_scale_factor"] = scaling.scale_factor
+        out["rarefaction_threshold_used"] = scaling.threshold_scaled
+        return out
+
+    # no scaling needed
+    draw = multivariate_hypergeom(bases, threshold).rvs(random_state=rng)
+    draw = np.asarray(draw).reshape(-1).astype(np.int64)
+
+    out["bases"] = bases
+    out["subsampled_bases"] = draw
+    out["subsampled_relative_abundance"] = (out["subsampled_bases"] / float(threshold)) * 100.0
+    out["rarefaction_scale_factor"] = 1
+    out["rarefaction_threshold_used"] = threshold
+    return out
+
+
+def pseudo_rarefy_replicates(df: pd.DataFrame, threshold: int, n_reps: int, seed: int = 1) -> List[pd.DataFrame]:
+    """
+    Return list of rarefied replicate DataFrames (length n_reps).
+    """
+    if n_reps <= 0:
+        raise ValueError("n_reps must be > 0")
+    rng = np.random.default_rng(seed)
+    reps: List[pd.DataFrame] = []
+    for _ in range(n_reps):
+        reps.append(pseudo_rarefy_one(df, threshold=threshold, rng=rng))
+    return reps
+
+
+def choose_threshold_auto(sample_dfs: List[pd.DataFrame]) -> int:
+    """
+    Auto threshold = min total bases across samples (using compute_bases()).
+    """
+    if not sample_dfs:
+        raise ValueError("No sample dataframes provided.")
+
+    totals: List[int] = []
+    for df in sample_dfs:
+        b = _safe_int_bases(df)
+        totals.append(int(b.sum()))
+
+    totals = [t for t in totals if t > 0]
+    if not totals:
+        raise ValueError("All samples have total bases <= 0")
+
+    return int(min(totals))
