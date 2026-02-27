@@ -1,4 +1,5 @@
 # bacteria/run_pipeline.py
+
 # bacteria/run_pipeline.py
 from __future__ import annotations
 
@@ -21,69 +22,35 @@ def parse_args():
     p = argparse.ArgumentParser(
         description="Bacteria diversity pipeline (taxonomy + pseudo-rarefaction + alpha + optional beta)."
     )
-    p.add_argument(
-        "--input_folder",
-        required=True,
-        help="Folder of per-sample CSV tables (e.g., 10.csv, 11.csv...)",
-    )
-    p.add_argument(
-        "--metadata_file",
-        required=True,
-        help="CSV with at least: sample_id, site, collection_date, pre_or_post_fish",
-    )
+    p.add_argument("--input_folder", required=True, help="Folder of per-sample CSV tables (e.g., 10.csv, 11.csv...)")
+    p.add_argument("--metadata_file", required=True, help="CSV with sample_id, site, collection_date, pre_or_post_fish")
     p.add_argument("--outdir", required=True, help="Output folder")
-    p.add_argument(
-        "--n_reps",
-        type=int,
-        default=50,
-        help="Number of pseudo-rarefaction replicates per sample (for CI)",
-    )
+    p.add_argument("--n_reps", type=int, default=50, help="Pseudo-rarefaction replicates per sample (for CI)")
     p.add_argument("--seed", type=int, default=1, help="Random seed")
 
     mode = p.add_mutually_exclusive_group(required=True)
     mode.add_argument("--auto", action="store_true", help="Use min total bases across samples")
     mode.add_argument("--threshold", type=int, help="User-defined threshold (e.g., 1000000000)")
 
-    # Optional beta pipeline
-    p.add_argument(
-        "--run_beta",
-        action="store_true",
-        help="Run beta diversity pipeline on mean matrices (species + genus).",
-    )
+    # Beta
+    p.add_argument("--run_beta", action="store_true", help="Run beta diversity pipeline on mean matrices.")
     p.add_argument(
         "--beta_metrics",
         nargs="+",
         default=["braycurtis", "jaccard", "canberra", "euclidean_hellinger"],
         help="Beta metrics to run (space-separated).",
     )
-    p.add_argument(
-        "--permutations",
-        type=int,
-        default=999,
-        help="PERMANOVA permutations for beta diversity.",
-    )
-    p.add_argument(
-        "--label_max_points",
-        type=int,
-        default=250,
-        help="Max points to label in ordinations (collection_date labels).",
-    )
-
+    p.add_argument("--permutations", type=int, default=999, help="PERMANOVA permutations for beta diversity.")
+    p.add_argument("--label_max_points", type=int, default=250, help="Max points to label in ordinations.")
     return p.parse_args()
 
 
 def mean_matrix(mats: list[pd.DataFrame]) -> pd.DataFrame:
-    """
-    Align columns across replicate matrices, then take mean per sample_id.
-    mats are wide tables with columns: sample_id + taxa columns.
-    """
     if not mats:
         raise ValueError("No matrices provided to mean_matrix().")
-
     all_cols = sorted({c for m in mats for c in m.columns})
     if "sample_id" not in all_cols:
         raise ValueError("Matrices must include sample_id column")
-
     aligned = []
     for m in mats:
         mm = m.copy()
@@ -92,20 +59,13 @@ def mean_matrix(mats: list[pd.DataFrame]) -> pd.DataFrame:
                 mm[c] = 0
         mm = mm[all_cols]
         aligned.append(mm)
-
     big = pd.concat(aligned, ignore_index=True)
-    out = big.groupby("sample_id", as_index=False).mean(numeric_only=True)
-    return out
+    return big.groupby("sample_id", as_index=False).mean(numeric_only=True)
 
 
 def _alpha_from_sample_long(sample_long: pd.DataFrame, level: str) -> dict[str, float]:
-    """
-    Compute alpha metrics from one sample's long table for a given level.
-    level in {"species","genus"}.
-    """
     if level not in {"species", "genus"}:
         raise ValueError("level must be 'species' or 'genus'")
-
     counts = (
         sample_long.groupby(level, dropna=False)["subsampled_bases"]
         .sum()
@@ -114,14 +74,31 @@ def _alpha_from_sample_long(sample_long: pd.DataFrame, level: str) -> dict[str, 
     return alpha_from_counts(counts)
 
 
-def _sample_seed(base_seed: int, sample_id: str) -> int:
-    """
-    Create a stable per-sample seed even if sample_id is not numeric.
-    """
-    try:
-        return base_seed + int(sample_id)
-    except Exception:
-        return base_seed + (abs(hash(sample_id)) % 1_000_000)
+def _stable_seed(base_seed: int, sample_id: str) -> int:
+    # stable across runs (unlike Python's hash randomization), using simple sum of bytes
+    sid = str(sample_id).encode("utf-8")
+    return int(base_seed + (sum(sid) % 1_000_000))
+
+
+def _validate_alpha_metadata(df: pd.DataFrame, label: str) -> None:
+    # Ensure required columns exist and look sensible
+    required = ["pre_or_post_fish", "collection_date"]
+    for c in required:
+        if c not in df.columns:
+            raise ValueError(f"[{label}] Missing column after merge: {c}")
+
+    # two groups?
+    groups = df["pre_or_post_fish"].dropna().astype(str).unique().tolist()
+    print(f"[{label}] pre_or_post_fish groups found:", groups)
+    if len(groups) < 2:
+        print(f"[WARN] [{label}] Only {len(groups)} group(s) found. Violin/U-test and grouped time-series will be limited.")
+        print(f"[WARN] [{label}] Check metadata merge: sample_id values must match table filenames.")
+
+    # date parse
+    d = pd.to_datetime(df["collection_date"], dayfirst=True, errors="coerce")
+    n_bad = int(d.isna().sum())
+    if n_bad > 0:
+        print(f"[WARN] [{label}] {n_bad} rows have unparseable collection_date and will be dropped in time-series plots.")
 
 
 def main():
@@ -145,18 +122,12 @@ def main():
     sample_objs = [load_sample_table(f) for f in files]
     sample_dfs = [s.df for s in sample_objs]
 
-    # Choose threshold
-    if args.auto:
-        threshold = choose_threshold_auto(sample_dfs)
-        print(f"[AUTO] threshold = {threshold}")
-    else:
-        threshold = int(args.threshold)
-        print(f"[FIXED] threshold = {threshold}")
+    # Threshold
+    threshold = choose_threshold_auto(sample_dfs) if args.auto else int(args.threshold)
+    print(f"[THRESHOLD] {threshold} ({'auto' if args.auto else 'fixed'})")
 
     # Taxonomy lookup (single call)
-    all_taxids = sorted(
-        {tid for s in sample_objs for tid in s.df["tax_id"].astype(str).unique().tolist()}
-    )
+    all_taxids = sorted({tid for s in sample_objs for tid in s.df["tax_id"].astype(str).unique().tolist()})
     lineage_df = taxids_to_lineage(all_taxids)
     lineage_df["genus"] = lineage_df["genus"].fillna("Unclassified")
     lineage_df["species"] = lineage_df["species"].fillna("Unclassified")
@@ -165,8 +136,7 @@ def main():
     species_alpha_rep: dict[str, list[dict]] = defaultdict(list)
     genus_alpha_rep: dict[str, list[dict]] = defaultdict(list)
 
-    # For beta mean matrices across replicates:
-    # rep_index -> list of long tables (one per sample)
+    # replicate index -> list of long tables
     rep_long_rows: dict[int, list[pd.DataFrame]] = {i: [] for i in range(args.n_reps)}
 
     kept_samples = 0
@@ -176,7 +146,7 @@ def main():
                 s.df,
                 threshold=threshold,
                 n_reps=args.n_reps,
-                seed=_sample_seed(args.seed, s.sample_id),
+                seed=_stable_seed(args.seed, s.sample_id),
             )
         except ValueError as e:
             print(f"[SKIP] sample {s.sample_id}: {e}")
@@ -200,18 +170,18 @@ def main():
     if kept_samples == 0:
         raise SystemExit("All samples were skipped (threshold too high?).")
 
-    # Summarise alpha (mean + 95% CI)
-    species_summary = pd.DataFrame(
-        [summarize_replicates(rows, sid) for sid, rows in species_alpha_rep.items()]
-    )
-    genus_summary = pd.DataFrame(
-        [summarize_replicates(rows, sid) for sid, rows in genus_alpha_rep.items()]
-    )
+    # Summarise alpha
+    species_summary = pd.DataFrame([summarize_replicates(rows, sid) for sid, rows in species_alpha_rep.items()])
+    genus_summary = pd.DataFrame([summarize_replicates(rows, sid) for sid, rows in genus_alpha_rep.items()])
 
-    # Merge metadata
+    # Merge metadata (CRITICAL for correct plots)
     species_out = species_summary.merge(meta, on="sample_id", how="left")
     genus_out = genus_summary.merge(meta, on="sample_id", how="left")
 
+    _validate_alpha_metadata(species_out, "species_alpha")
+    _validate_alpha_metadata(genus_out, "genus_alpha")
+
+    # Save alpha tables
     species_alpha_file = os.path.join(args.outdir, "species_alpha_diversity.csv")
     genus_alpha_file = os.path.join(args.outdir, "genus_alpha_diversity.csv")
     species_out.to_csv(species_alpha_file, index=False)
@@ -219,10 +189,9 @@ def main():
     print("Saved:", species_alpha_file)
     print("Saved:", genus_alpha_file)
 
-    # Build replicate matrices for beta, then mean across replicates
+    # Build mean matrices
     species_mats: list[pd.DataFrame] = []
     genus_mats: list[pd.DataFrame] = []
-
     for rep_i in range(args.n_reps):
         rows = rep_long_rows.get(rep_i, [])
         if not rows:
@@ -244,7 +213,7 @@ def main():
     print("Saved:", species_matrix_file)
     print("Saved:", genus_matrix_file)
 
-    # Alpha plots
+    # Alpha plots (these depend on metadata merge working)
     for level_name, df in [("species", species_out), ("genus", genus_out)]:
         for metric in ["shannon", "simpson", "observed_otus", "pielou_e", "fisher_alpha"]:
             save_violin_with_points(
@@ -266,38 +235,47 @@ def main():
                 title=f"{metric} ({level_name}) over time (mean ± 95% CI)",
             )
 
-    # NEW: Run beta diversity pipeline (multi-metric ordination + time-series + trajectories)
+    # Beta pipeline (new)
     if args.run_beta:
         beta_root = os.path.join(args.outdir, "beta_diversity")
         os.makedirs(beta_root, exist_ok=True)
 
-        print("[BETA] Running beta diversity pipeline on species mean matrix...")
-        run_beta_pipeline(
-            matrix_df=species_mean,
-            metadata_df=meta,
-            outdir=os.path.join(beta_root, "species"),
-            metrics=args.beta_metrics,
-            permutations=args.permutations,
-            seed=args.seed,
-            label_max_points=args.label_max_points,
-        )
+        print("[BETA] Output root:", beta_root)
+        print("[BETA] Metrics:", args.beta_metrics)
 
-        print("[BETA] Running beta diversity pipeline on genus mean matrix...")
-        run_beta_pipeline(
-            matrix_df=genus_mean,
-            metadata_df=meta,
-            outdir=os.path.join(beta_root, "genus"),
-            metrics=args.beta_metrics,
-            permutations=args.permutations,
-            seed=args.seed,
-            label_max_points=args.label_max_points,
-        )
+        try:
+            print("[BETA] Running on species matrix...")
+            run_beta_pipeline(
+                matrix_df=species_mean,
+                metadata_df=meta,
+                outdir=os.path.join(beta_root, "species"),
+                metrics=args.beta_metrics,
+                permutations=args.permutations,
+                seed=args.seed,
+                label_max_points=args.label_max_points,
+            )
+            print("[BETA] Species beta complete.")
 
-        print("Saved beta diversity outputs to:", beta_root)
+            print("[BETA] Running on genus matrix...")
+            run_beta_pipeline(
+                matrix_df=genus_mean,
+                metadata_df=meta,
+                outdir=os.path.join(beta_root, "genus"),
+                metrics=args.beta_metrics,
+                permutations=args.permutations,
+                seed=args.seed,
+                label_max_points=args.label_max_points,
+            )
+            print("[BETA] Genus beta complete.")
+        except Exception as e:
+            print("[ERROR] Beta pipeline failed:", repr(e))
+            raise
+
+        print("[BETA] Done. Look in:", beta_root)
+        print("[BETA] Expected structure: beta_root/<level>/beta/<metric>/*.png")
 
     print("completed")
 
 
 if __name__ == "__main__":
     main()
-
