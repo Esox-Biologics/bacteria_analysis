@@ -191,36 +191,24 @@ For both weighted and unweighted UniFrac, the pipeline produces:
 
 ## Python  commands fo running of the codes
 **###data processing + alpha-diversity + beta-diversity**
-python bacteria/beta_diversity_pipeline.py \
-  --matrix_csv diversity_out/species_matrix_mean.csv \
-  --metadata_csv sample_metadata.csv \
-  --outdir diversity_out/beta \
-  --metrics braycurtis jaccard canberra euclidean \
-  --make_nmds \
-  --make_pcoa \
-  --make_timeseries \
-  --make_trajectory
+python bacteria/run_pipeline.py --input_folder relative_abundance_tables --metadata_file sample_metadata.csv --outdir diversity_out --threshold 5000000 --n_reps 50 --seed 1 --run_beta --beta_metrics braycurtis jaccard canberra euclidean_hellinger --permutations 999 --label_max_points 250
 
   Argument	      Description
---matrix_csv	    Species or genus matrix
---metadata_csv	  Sample metadata
---outdir	        Output directory
---metrics	        Space-separated list of metrics
---make_nmds	      Produce NMDS plots
---make_pcoa	      Produce PCoA plots
---make_timeseries	Produce distance-over-time plots
---make_trajectory	Perform trajectory analysis
+--input_folder	     Folder containing per-sample CSV files (e.g., 2.csv, 3.csv, etc.). Each file must contain tax_id and either bases or (reference_length and average_depth_full_reference).
+--metadata_file	     CSV file with columns: sample_id, site, collection_date, pre_or_post_fish.
+--outdir	           Output directory where all results will be written.
+--threshold	         One of (--threshold or --auto)	Integer	Rarefaction depth (number of bases per sample after subsampling). Must be ≤ smallest sample total bases.
+--auto	             One of (--threshold or --auto)	Flag	Automatically sets rarefaction depth to the minimum total bases across samples.
+--n_reps	           Integer (default=50)	Number of rarefaction replicates per sample. Used to compute mean and 95% CI for alpha diversity.
+--seed	             Integer (default=1)	Random seed for reproducibility (rarefaction + NMDS).
+--run_beta	         If set, runs the full beta diversity analysis on rarefied mean matrices.
+--beta_metrics	     Space-separated beta diversity metrics. Supported: braycurtis, jaccard, canberra, euclidean_hellinger.
+--permutations	     Integer (default=999)	Number of permutations used in PERMANOVA tests.
+--label_max_points	 Integer (default=250)	Maximum number of ordination points labeled with collection dates (prevents overcrowding).
 
 **###UniFrac analysis [used only at the level of species]**
 Argument	Description
---matrix_csv	Species or genus matrix
---metadata_csv	Sample metadata
---outdir	Output directory
---metrics	Space-separated list of metrics
---make_nmds	Produce NMDS plots
---make_pcoa	Produce PCoA plots
---make_timeseries	Produce distance-over-time plots
---make_trajectory	Perform trajectory analysis
+bacteria/gtdb_unifrac.py --matrix_csv	Species or genus matrix --metadata_csv	Sample metadata --outdir	Output directory --metrics	Space-separated list of metrics --make_nmds	Produce NMDS plots --make_pcoa	Produce PCoA plots --make_timeseries	Produce distance-over-time plots --make_trajectory	Perform trajectory analysis
 
 Argument	              Description
 --species_matrix_csv	  Species-level abundance matrix
