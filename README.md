@@ -1,4 +1,4 @@
-Bacteria Diversity Analysis Pipeline
+**Bacteria Diversity Analysis Pipeline**
 
 The pipeline performs:
 
