@@ -20,7 +20,7 @@ class SampleTable:
 
 
 # ============================================================
-# FILE UTILITIES
+# TEMPLATES
 # ============================================================
 
 def list_sample_files(folder: str, pattern: str = "*.csv") -> list[str]:
@@ -51,7 +51,7 @@ def load_sample_table(filepath: str) -> SampleTable:
 
 
 # ============================================================
-# BASE COMPUTATION
+# LOGICAL BLOCK 1: BASE COMPUTATION
 # ============================================================
 
 def compute_bases(df: pd.DataFrame) -> pd.Series:
