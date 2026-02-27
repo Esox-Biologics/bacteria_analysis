@@ -2,7 +2,7 @@
 from __future__ import annotations
 
 # ============================================================
-# BLOCK 0: Imports
+# LOGICAL BLOCK 0: Imports
 # ============================================================
 
 import argparse
@@ -25,7 +25,7 @@ from skbio.diversity import beta_diversity, get_beta_diversity_metrics
 
 
 # ============================================================
-# BLOCK 1: Configuration / Types
+# LOGICAL BLOCK 1: Configuration / Types
 # ============================================================
 
 @dataclass(frozen=True)
@@ -47,7 +47,7 @@ SUPPORTED_METRICS = [
 
 
 # ============================================================
-# BLOCK 2: Loading and Validation
+# LOGICAL BLOCK 2: Loading and Validation
 # ============================================================
 
 def load_matrix(matrix_csv: str) -> pd.DataFrame:
@@ -94,7 +94,7 @@ def extract_feature_matrix(merged: pd.DataFrame) -> Tuple[np.ndarray, List[str],
 
 
 # ============================================================
-# BLOCK 3: Metric resolution + transforms + distance matrices
+# LOGICAL BLOCK 3: Metric resolution + transforms + distance matrices
 # ============================================================
 
 def hellinger_transform(X: np.ndarray) -> np.ndarray:
@@ -138,7 +138,7 @@ def compute_distance_matrix(X: np.ndarray, ids: List[str], metric: str) -> Dista
 
 
 # ============================================================
-# BLOCK 4: PERMANOVA ("ADONIS") summary helper
+# LOGICAL BLOCK 4: PERMANOVA ("ADONIS") summary helper
 # ============================================================
 
 def permanova_summary(dm: DistanceMatrix, groups: pd.Series, permutations: int) -> Dict[str, float]:
@@ -150,7 +150,7 @@ def permanova_summary(dm: DistanceMatrix, groups: pd.Series, permutations: int) 
 
 
 # ============================================================
-# BLOCK 5: Ordination (NMDS + PCoA) + Ellipses + Plotting
+# LOGICAL BLOCK 5: Ordination (NMDS + PCoA) + Ellipses + Plotting
 # ============================================================
 
 def _cov_ellipse_params(points: np.ndarray, n_std: float = 2.0) -> Optional[Tuple[float, float, float, float, float]]:
@@ -281,7 +281,7 @@ def plot_pcoa(outpath: str, dm: DistanceMatrix, meta: pd.DataFrame, cfg: BetaCon
 
 
 # ============================================================
-# BLOCK 6: Time-aware beta analyses (kinetics + trajectories)
+# LOGICAL BLOCK 6: Time-aware beta analyses (kinetics + trajectories)
 # ============================================================
 
 def collapse_by_site_group_date(X: np.ndarray, meta: pd.DataFrame) -> Tuple[np.ndarray, pd.DataFrame, List[str]]:
@@ -438,7 +438,7 @@ def trajectory_stats_and_plot(outdir: str, dm: DistanceMatrix, meta: pd.DataFram
 
 
 # ============================================================
-# BLOCK 7: Main runner per metric
+# LOGICAL BLOCK 7: Main runner per metric
 # ============================================================
 
 def run_beta_for_metric(metric: str, merged: pd.DataFrame, outdir: str, cfg: BetaConfig):
@@ -482,7 +482,7 @@ def run_beta_for_metric(metric: str, merged: pd.DataFrame, outdir: str, cfg: Bet
 
 
 # ============================================================
-# BLOCK 8: CLI
+# LOGICAL BLOCK 8
 # ============================================================
 
 def parse_args():
