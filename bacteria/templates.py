@@ -1,74 +1,83 @@
 # bacteria/templates.py
+# bacteria/templates.py
 from __future__ import annotations
 
 import glob
 import os
 from dataclasses import dataclass
-from typing import List
 
-import numpy as np
 import pandas as pd
 
-REQUIRED_SAMPLE_COLS = {
-    "tax_id",
-    "reference_length",
-    "average_depth_full_reference",
-}
 
+# ============================================================
+# DATA STRUCTURE
+# ============================================================
 
-@dataclass(frozen=True)
+@dataclass
 class SampleTable:
     sample_id: str
     df: pd.DataFrame
 
 
-def list_sample_files(input_folder: str, pattern: str = "*.csv") -> List[str]:
-    return sorted(glob.glob(os.path.join(input_folder, pattern)))
+# ============================================================
+# FILE UTILITIES
+# ============================================================
+
+def list_sample_files(folder: str, pattern: str = "*.csv") -> list[str]:
+    """
+    Return sorted list of sample CSV files in a folder.
+    """
+    files = glob.glob(os.path.join(folder, pattern))
+    files = sorted(files)
+    return files
 
 
-def load_sample_table(path: str) -> SampleTable:
-    sample_id = os.path.splitext(os.path.basename(path))[0]
-    df = pd.read_csv(path)
+def load_sample_table(filepath: str) -> SampleTable:
+    """
+    Load one per-sample CSV table.
+    Sample ID is derived from filename (e.g. 11.csv -> '11').
+    """
+    filename = os.path.basename(filepath)
+    sample_id = os.path.splitext(filename)[0]
 
-    missing = REQUIRED_SAMPLE_COLS - set(df.columns)
-    if missing:
-        raise ValueError(f"{path} is missing required columns: {sorted(missing)}")
+    df = pd.read_csv(filepath)
 
-    # stable join type
+    if "tax_id" not in df.columns:
+        raise ValueError(f"{filename} does not contain 'tax_id' column.")
+
     df["tax_id"] = df["tax_id"].astype(str)
-
-    # numeric safety
-    df["reference_length"] = pd.to_numeric(df["reference_length"], errors="coerce").fillna(0.0)
-    df["average_depth_full_reference"] = pd.to_numeric(
-        df["average_depth_full_reference"], errors="coerce"
-    ).fillna(0.0)
 
     return SampleTable(sample_id=sample_id, df=df)
 
 
-def compute_bases(df: pd.DataFrame, *, rounding: str = "floor") -> pd.Series:
-    """
-    bases = reference_length * average_depth_full_reference
+# ============================================================
+# BASE COMPUTATION
+# ============================================================
 
-    Returns NONNEGATIVE INTEGER bases (pseudo-counts) suitable for multivariate_hypergeom.
-    rounding: 'floor' (recommended) or 'round'
+def compute_bases(df: pd.DataFrame) -> pd.Series:
     """
-    if "reference_length" not in df.columns or "average_depth_full_reference" not in df.columns:
-        raise KeyError("compute_bases requires reference_length and average_depth_full_reference columns")
+    Return per-row absolute bases as nonnegative integers (int64).
 
-    bases = (df["reference_length"] * df["average_depth_full_reference"]).astype(float)
+    Priority:
+      1) If a 'bases' column exists, use it (absolute bases).
+      2) Else compute: reference_length * average_depth_full_reference.
+    """
+    if "bases" in df.columns:
+        bases = pd.to_numeric(df["bases"], errors="coerce").fillna(0.0)
+    else:
+        if "reference_length" not in df.columns or "average_depth_full_reference" not in df.columns:
+            raise ValueError(
+                "Need either 'bases' column or ('reference_length' and 'average_depth_full_reference')."
+            )
+        bases = (
+            pd.to_numeric(df["reference_length"], errors="coerce").fillna(0.0)
+            * pd.to_numeric(df["average_depth_full_reference"], errors="coerce").fillna(0.0)
+        )
+
     bases = bases.clip(lower=0.0)
 
-    if rounding == "floor":
-        bases = np.floor(bases)
-    elif rounding == "round":
-        bases = np.round(bases)
-    else:
-        raise ValueError("rounding must be 'floor' or 'round'")
+    # convert to safe integer counts
+    bases_int = bases.fillna(0.0).astype("float64").apply(lambda x: int(x) if x > 0 else 0)
 
-    return pd.Series(bases.astype(np.int64), index=df.index)
+    return bases_int.astype("int64")
 
-
-def total_bases_from_table(df: pd.DataFrame) -> int:
-    bases = compute_bases(df, rounding="floor")
-    return int(bases.sum())
