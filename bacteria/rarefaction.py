@@ -1,88 +1,82 @@
 # bacteria/rarefaction.py
+# bacteria/templates.py
 from __future__ import annotations
 
-from typing import Iterable, List
+import glob
+import os
+from dataclasses import dataclass
 
-import numpy as np
 import pandas as pd
-from scipy.stats import multivariate_hypergeom
-
-from bacteria.templates import compute_bases, total_bases_from_table
 
 
-def choose_threshold_auto(sample_tables: Iterable[pd.DataFrame]) -> int:
-    """Auto threshold = minimum total bases across samples."""
-    totals: List[int] = []
-    for df in sample_tables:
-        t = int(total_bases_from_table(df))
-        if t > 0:
-            totals.append(t)
+# ============================================================
+# DATA STRUCTURE
+# ============================================================
 
-    if not totals:
-        raise ValueError("No samples with total_bases > 0; cannot choose auto threshold.")
-
-    thr = min(totals)
-    if thr <= 0:
-        raise ValueError("Auto threshold computed as <= 0; check inputs.")
-    return thr
+@dataclass
+class SampleTable:
+    sample_id: str
+    df: pd.DataFrame
 
 
-def _as_int_bases(df: pd.DataFrame) -> np.ndarray:
+# ============================================================
+# FILE UTILITIES
+# ============================================================
+
+def list_sample_files(folder: str, pattern: str = "*.csv") -> list[str]:
     """
-    Compute integer, nonnegative bases vector suitable for multivariate_hypergeom.
-
-    Returns a NEW writeable numpy array (copy=True) to avoid read-only views.
+    Return sorted list of sample CSV files in a folder.
     """
-    bases = compute_bases(df)  # should already be nonnegative (clipped) in templates.py
-    # Convert to float array (copy) then floor to int
-    x = np.array(bases.to_numpy(dtype=np.float64, copy=True), copy=True)
-    x = np.floor(x)
-    # Clip without in-place assignment
-    x = np.maximum(x, 0.0)
-    # Convert to int array (copy to ensure writeable)
-    return np.array(x, dtype=np.int64, copy=True)
+    files = glob.glob(os.path.join(folder, pattern))
+    files = sorted(files)
+    return files
 
 
-def pseudo_rarefy_one(df: pd.DataFrame, threshold: int, rng: np.random.Generator) -> pd.DataFrame:
+def load_sample_table(filepath: str) -> SampleTable:
     """
-    Pseudo-rarefy ONE sample with multivariate hypergeometric sampling (without replacement).
+    Load one per-sample CSV table.
+    Sample ID is derived from filename (e.g. 11.csv -> '11').
     """
-    if threshold <= 0:
-        raise ValueError("threshold must be > 0")
+    filename = os.path.basename(filepath)
+    sample_id = os.path.splitext(filename)[0]
 
-    out = df.copy()
-    out["tax_id"] = out["tax_id"].astype(str)
+    df = pd.read_csv(filepath)
 
-    bases = _as_int_bases(out)
-    total = int(bases.sum())
+    if "tax_id" not in df.columns:
+        raise ValueError(f"{filename} does not contain 'tax_id' column.")
 
-    if total <= 0:
-        raise ValueError("Total bases is zero; check inputs.")
-    if threshold > total:
-        raise ValueError(f"threshold ({threshold}) > total bases in sample ({total}).")
+    df["tax_id"] = df["tax_id"].astype(str)
 
-    draw = multivariate_hypergeom(bases, threshold).rvs(random_state=rng)
-    draw = np.asarray(draw).reshape(-1)
-
-    if draw.shape[0] != bases.shape[0]:
-        raise ValueError(f"Unexpected draw shape {draw.shape}; expected {(bases.shape[0],)}")
-
-    out["bases"] = bases
-    out["subsampled_bases"] = np.array(draw, dtype=np.int64, copy=True)
-    out["subsampled_relative_abundance"] = (out["subsampled_bases"] / float(threshold)) * 100.0
-    return out
+    return SampleTable(sample_id=sample_id, df=df)
 
 
-def pseudo_rarefy_replicates(
-    df: pd.DataFrame,
-    threshold: int,
-    *,
-    n_reps: int,
-    seed: int,
-) -> List[pd.DataFrame]:
-    """Generate multiple pseudo-rarefaction replicates for one sample."""
-    if n_reps <= 0:
-        raise ValueError("n_reps must be > 0")
+# ============================================================
+# BASE COMPUTATION
+# ============================================================
 
-    rng = np.random.default_rng(int(seed))
-    return [pseudo_rarefy_one(df, threshold=threshold, rng=rng) for _ in range(n_reps)]
+def compute_bases(df: pd.DataFrame) -> pd.Series:
+    """
+    Return per-row absolute bases as nonnegative integers (int64).
+
+    Priority:
+      1) If a 'bases' column exists, use it (absolute bases).
+      2) Else compute: reference_length * average_depth_full_reference.
+    """
+    if "bases" in df.columns:
+        bases = pd.to_numeric(df["bases"], errors="coerce").fillna(0.0)
+    else:
+        if "reference_length" not in df.columns or "average_depth_full_reference" not in df.columns:
+            raise ValueError(
+                "Need either 'bases' column or ('reference_length' and 'average_depth_full_reference')."
+            )
+        bases = (
+            pd.to_numeric(df["reference_length"], errors="coerce").fillna(0.0)
+            * pd.to_numeric(df["average_depth_full_reference"], errors="coerce").fillna(0.0)
+        )
+
+    bases = bases.clip(lower=0.0)
+
+    # convert to safe integer counts
+    bases_int = bases.fillna(0.0).astype("float64").apply(lambda x: int(x) if x > 0 else 0)
+
+    return bases_int.astype("int64")
