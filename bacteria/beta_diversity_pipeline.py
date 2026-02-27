@@ -480,6 +480,81 @@ def run_beta_for_metric(metric: str, merged: pd.DataFrame, outdir: str, cfg: Bet
     # 4) Trajectories + stats
     trajectory_stats_and_plot(metric_dir, dm_c, mc, metric=metric)
 
+# ============================================================
+# LOGICAL BLOCK 7.5: Integration (for run_pipeline.py)
+# ============================================================
+
+def run_beta_pipeline(
+    matrix_df: pd.DataFrame,
+    metadata_df: pd.DataFrame,
+    outdir: str,
+    metrics: List[str] | None = None,
+    permutations: int = 999,
+    seed: int = 1,
+    label_max_points: int = 250,
+) -> None:
+    """
+    Programmatic entry point (used by bacteria/run_pipeline.py).
+
+    Parameters
+    ----------
+    matrix_df : pd.DataFrame
+        Wide matrix with 'sample_id' + taxa columns.
+    metadata_df : pd.DataFrame
+        Metadata with sample_id, collection_date, site, pre_or_post_fish.
+    outdir : str
+        Output directory.
+    metrics : list[str] | None
+        Metrics to run. If None, uses default supported metrics.
+    permutations : int
+        PERMANOVA permutations.
+    seed : int
+        Random seed for NMDS.
+    label_max_points : int
+        Max number of points to label with dates.
+    """
+    os.makedirs(outdir, exist_ok=True)
+
+    if metrics is None:
+        metrics = SUPPORTED_METRICS.copy()
+
+    metrics = [m.strip().lower() for m in metrics if str(m).strip()]
+    bad = [m for m in metrics if m not in SUPPORTED_METRICS]
+    if bad:
+        raise ValueError(f"Unsupported metrics: {bad}. Supported: {SUPPORTED_METRICS}")
+
+    # Validate/normalize metadata using existing loader logic (without file IO)
+    md = metadata_df.copy()
+    required = {"sample_id", "collection_date", "site", "pre_or_post_fish"}
+    missing = required - set(md.columns)
+    if missing:
+        raise ValueError(f"Metadata missing required columns: {sorted(missing)}")
+
+    md["sample_id"] = md["sample_id"].astype(str)
+    md["site"] = pd.to_numeric(md["site"], errors="coerce")
+    md["collection_date"] = pd.to_datetime(md["collection_date"], dayfirst=True, errors="coerce")
+    if md["collection_date"].isna().any():
+        bad_ids = md.loc[md["collection_date"].isna(), "sample_id"].tolist()[:10]
+        raise ValueError(f"Some collection_date values could not be parsed (example sample_ids: {bad_ids})")
+    md["pre_or_post_fish"] = md["pre_or_post_fish"].astype(str)
+
+    # Validate matrix
+    mat = matrix_df.copy()
+    if "sample_id" not in mat.columns:
+        raise ValueError("Matrix must contain 'sample_id' column.")
+    mat["sample_id"] = mat["sample_id"].astype(str)
+
+    merged = merge_matrix_metadata(mat, md)
+
+    for metric in metrics:
+        cfg = BetaConfig(
+            metric=metric,
+            permutations=permutations,
+            random_state=seed,
+            label_max_points=label_max_points,
+        )
+        print(f"[BETA] Running metric: {metric}")
+        run_beta_for_metric(metric, merged, outdir, cfg)
 
 # ============================================================
 # LOGICAL BLOCK 8
