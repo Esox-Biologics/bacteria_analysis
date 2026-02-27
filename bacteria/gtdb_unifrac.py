@@ -19,7 +19,7 @@ from skbio.stats.ordination import pcoa
 
 
 # ============================================================
-# BLOCK 1: Small utilities
+# LOGICAL BLOCK 1: Small utilities
 # ============================================================
 
 def normalize_species_name(name: str) -> str:
@@ -107,7 +107,7 @@ def canonicalise_tree_tip_names(tree: TreeNode) -> TreeNode:
 
 
 # ============================================================
-# BLOCK 2: Load GTDB metadata and build mapping
+# LOGICAL BLOCK 2: Load GTDB metadata and build mapping
 # ============================================================
 
 @dataclass(frozen=True)
@@ -174,7 +174,7 @@ def build_ncbi_species_to_gtdb_rep_mapping(
 
 
 # ============================================================
-# BLOCK 3: Map species matrix to GTDB rep IDs
+# LOGICAL BLOCK 3: Map species matrix to GTDB rep IDs
 # ============================================================
 
 @dataclass(frozen=True)
@@ -241,7 +241,7 @@ def map_species_matrix_to_gtdb_tips(
 
 
 # ============================================================
-# BLOCK 4: Load tree and ensure rooted (supports .gz)
+# LOGICAL BLOCK 4: Load tree and ensure rooted (supports .gz)
 # ============================================================
 
 def load_gtdb_tree(tree_path: str) -> TreeNode:
@@ -268,7 +268,7 @@ def load_gtdb_tree(tree_path: str) -> TreeNode:
 
 
 # ============================================================
-# BLOCK 5: Compute UniFrac distance matrices
+# LOGICAL BLOCK 5: Compute UniFrac distance matrices
 # ============================================================
 
 def _pairwise_unifrac_dm(
@@ -325,7 +325,7 @@ def compute_unifrac(gtdb_matrix: pd.DataFrame, tree: TreeNode, weighted: bool = 
 
 
 # ============================================================
-# BLOCK 6: Save + PCoA plot
+# LOGICAL BLOCK 6: Save + PCoA plot
 # ============================================================
 
 def save_distance_matrix_csv(dm: DistanceMatrix, out_csv: str) -> None:
@@ -371,7 +371,7 @@ def plot_pcoa_from_dm(dm: DistanceMatrix, metadata: pd.DataFrame, out_png: str, 
 
 
 # ============================================================
-# BLOCK 7: UniFrac over time (collapse replicates + kinetics + trajectories)
+# LOGICAL BLOCK 7: UniFrac over time (collapse replicates + kinetics + trajectories)
 # ============================================================
 
 def collapse_by_site_group_date_from_dm(dm: DistanceMatrix, metadata: pd.DataFrame) -> Tuple[DistanceMatrix, pd.DataFrame]:
@@ -532,7 +532,7 @@ def trajectory_stats_and_plot(outdir: str, dm: DistanceMatrix, meta: pd.DataFram
 
 
 # ============================================================
-# BLOCK 8: CLI
+# LOGICAL BLOCK 8
 # ============================================================
 
 def parse_args():
