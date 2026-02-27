@@ -1,83 +1,50 @@
 # bacteria/templates.py
-# bacteria/templates.py
+# bacteria/rarefaction.py
 from __future__ import annotations
 
-import glob
-import os
-from dataclasses import dataclass
-
+import numpy as np
 import pandas as pd
+from scipy.stats import multivariate_hypergeom
+
+from bacteria.templates import compute_bases
 
 
-# ============================================================
-# DATA STRUCTURE
-# ============================================================
-
-@dataclass
-class SampleTable:
-    sample_id: str
-    df: pd.DataFrame
-
-
-# ============================================================
-# TEMPLATES
-# ============================================================
-
-def list_sample_files(folder: str, pattern: str = "*.csv") -> list[str]:
+def pseudo_rarefy_one(df: pd.DataFrame, threshold: int, rng: np.random.Generator) -> pd.DataFrame:
     """
-    Return sorted list of sample CSV files in a folder.
+    Pseudorarefy ONE sample using multivariate hypergeometric (sampling without replacement).
+
+    Returns df with columns:
+      bases, subsampled_bases, subsampled_relative_abundance
     """
-    files = glob.glob(os.path.join(folder, pattern))
-    files = sorted(files)
-    return files
+    if threshold <= 0:
+        raise ValueError("threshold must be > 0")
 
+    out = df.copy()
+    out["tax_id"] = out["tax_id"].astype(str)
 
-def load_sample_table(filepath: str) -> SampleTable:
-    """
-    Load one per-sample CSV table.
-    Sample ID is derived from filename (e.g. 11.csv -> '11').
-    """
-    filename = os.path.basename(filepath)
-    sample_id = os.path.splitext(filename)[0]
+    # IMPORTANT: use absolute bases if present, else compute
+    out["bases"] = compute_bases(out)
 
-    df = pd.read_csv(filepath)
+    bases = out["bases"].to_numpy(dtype=np.int64)
+    total = int(bases.sum())
 
-    if "tax_id" not in df.columns:
-        raise ValueError(f"{filename} does not contain 'tax_id' column.")
+    if total <= 0:
+        raise ValueError("Total bases is zero/negative; check inputs.")
+    if threshold > total:
+        raise ValueError(f"threshold ({threshold}) > total bases in sample ({total}).")
 
-    df["tax_id"] = df["tax_id"].astype(str)
-
-    return SampleTable(sample_id=sample_id, df=df)
-
-
-# ============================================================
-# LOGICAL BLOCK 1: BASE COMPUTATION
-# ============================================================
-
-def compute_bases(df: pd.DataFrame) -> pd.Series:
-    """
-    Return per-row absolute bases as nonnegative integers (int64).
-
-    Priority:
-      1) If a 'bases' column exists, use it (absolute bases).
-      2) Else compute: reference_length * average_depth_full_reference.
-    """
-    if "bases" in df.columns:
-        bases = pd.to_numeric(df["bases"], errors="coerce").fillna(0.0)
-    else:
-        if "reference_length" not in df.columns or "average_depth_full_reference" not in df.columns:
-            raise ValueError(
-                "Need either 'bases' column or ('reference_length' and 'average_depth_full_reference')."
-            )
-        bases = (
-            pd.to_numeric(df["reference_length"], errors="coerce").fillna(0.0)
-            * pd.to_numeric(df["average_depth_full_reference"], errors="coerce").fillna(0.0)
+    try:
+        draw = multivariate_hypergeom(bases, threshold).rvs(random_state=rng)
+    except ValueError as e:
+        # provide a clearer message for debugging
+        raise ValueError(
+            f"{e}. Diagnostics: max_bases={int(bases.max())}, total_bases={total}, threshold={threshold}"
         )
 
-    bases = bases.clip(lower=0.0)
+    draw = np.asarray(draw).reshape(-1)
+    if draw.shape[0] != bases.shape[0]:
+        raise ValueError(f"Unexpected draw shape {draw.shape}; expected {(bases.shape[0],)}")
 
-    # convert to safe integer counts
-    bases_int = bases.fillna(0.0).astype("float64").apply(lambda x: int(x) if x > 0 else 0)
-
-    return bases_int.astype("int64")
-
+    out["subsampled_bases"] = draw.astype(np.int64)
+    out["subsampled_relative_abundance"] = (out["subsampled_bases"] / float(threshold)) * 100.0
+    return out
