@@ -6,7 +6,6 @@ import argparse
 import os
 from collections import defaultdict
 
-import numpy as np
 import pandas as pd
 
 from bacteria.alpha import alpha_from_counts, summarize_replicates
@@ -20,7 +19,7 @@ from bacteria.templates import list_sample_files, load_sample_table
 
 def parse_args():
     p = argparse.ArgumentParser(
-        description="Bacteria diversity pipeline (taxonomy + pseudo-rarefaction + alpha/beta)."
+        description="Bacteria diversity pipeline (taxonomy + pseudo-rarefaction + alpha + optional beta)."
     )
     p.add_argument(
         "--input_folder",
@@ -41,19 +40,34 @@ def parse_args():
     )
     p.add_argument("--seed", type=int, default=1, help="Random seed")
 
-    p.add_argument("--run_beta", action="store_true", help="Run beta diversity pipeline on mean matrices.")
-p.add_argument(
-    "--beta_metrics",
-    nargs="+",
-    default=["braycurtis", "jaccard", "canberra", "euclidean_hellinger"],
-    help="Beta metrics to run (space-separated)."
-)
-p.add_argument("--permutations", type=int, default=999, help="PERMANOVA permutations for beta diversity.")
-p.add_argument("--label_max_points", type=int, default=250, help="Max points to label in ordinations.")
-
     mode = p.add_mutually_exclusive_group(required=True)
     mode.add_argument("--auto", action="store_true", help="Use min total bases across samples")
     mode.add_argument("--threshold", type=int, help="User-defined threshold (e.g., 1000000000)")
+
+    # Optional beta pipeline
+    p.add_argument(
+        "--run_beta",
+        action="store_true",
+        help="Run beta diversity pipeline on mean matrices (species + genus).",
+    )
+    p.add_argument(
+        "--beta_metrics",
+        nargs="+",
+        default=["braycurtis", "jaccard", "canberra", "euclidean_hellinger"],
+        help="Beta metrics to run (space-separated).",
+    )
+    p.add_argument(
+        "--permutations",
+        type=int,
+        default=999,
+        help="PERMANOVA permutations for beta diversity.",
+    )
+    p.add_argument(
+        "--label_max_points",
+        type=int,
+        default=250,
+        help="Max points to label in ordinations (collection_date labels).",
+    )
 
     return p.parse_args()
 
@@ -98,6 +112,16 @@ def _alpha_from_sample_long(sample_long: pd.DataFrame, level: str) -> dict[str, 
         .to_numpy(dtype=float)
     )
     return alpha_from_counts(counts)
+
+
+def _sample_seed(base_seed: int, sample_id: str) -> int:
+    """
+    Create a stable per-sample seed even if sample_id is not numeric.
+    """
+    try:
+        return base_seed + int(sample_id)
+    except Exception:
+        return base_seed + (abs(hash(sample_id)) % 1_000_000)
 
 
 def main():
@@ -145,12 +169,14 @@ def main():
     # rep_index -> list of long tables (one per sample)
     rep_long_rows: dict[int, list[pd.DataFrame]] = {i: [] for i in range(args.n_reps)}
 
-    # Process samples (generate all replicates per sample)
     kept_samples = 0
     for s in sample_objs:
         try:
             reps = pseudo_rarefy_replicates(
-                s.df, threshold=threshold, n_reps=args.n_reps, seed=args.seed + int(s.sample_id) if s.sample_id.isdigit() else args.seed
+                s.df,
+                threshold=threshold,
+                n_reps=args.n_reps,
+                seed=_sample_seed(args.seed, s.sample_id),
             )
         except ValueError as e:
             print(f"[SKIP] sample {s.sample_id}: {e}")
@@ -158,16 +184,14 @@ def main():
 
         kept_samples += 1
 
-        # For each replicate, annotate taxonomy, build long table, compute alpha for that sample
         for rep_i, rare in enumerate(reps):
             rare = rare.merge(lineage_df, on="tax_id", how="left")
             rare["genus"] = rare["genus"].fillna("Unclassified")
             rare["species"] = rare["species"].fillna("Unclassified")
 
-            long_df = build_long_table(s.sample_id, rare)  # columns: genus,species,subsampled_bases,sample_id
+            long_df = build_long_table(s.sample_id, rare)
             rep_long_rows[rep_i].append(long_df)
 
-            # Alpha (per sample, per replicate) from this sample's long_df
             species_alpha_rep[s.sample_id].append(_alpha_from_sample_long(long_df, "species"))
             genus_alpha_rep[s.sample_id].append(_alpha_from_sample_long(long_df, "genus"))
 
@@ -220,14 +244,12 @@ def main():
     print("Saved:", species_matrix_file)
     print("Saved:", genus_matrix_file)
 
-    # Plots: violins + time series (alpha)
+    # Alpha plots
     for level_name, df in [("species", species_out), ("genus", genus_out)]:
         for metric in ["shannon", "simpson", "observed_otus", "pielou_e", "fisher_alpha"]:
-            y = f"{metric}_mean"
-
             save_violin_with_points(
                 df=df,
-                y=y,
+                y=f"{metric}_mean",
                 group="pre_or_post_fish",
                 outpath=os.path.join(plots_dir, f"{metric}_{level_name}_violin_prepost.png"),
                 title=f"{metric} ({level_name}) pre vs post",
@@ -244,21 +266,38 @@ def main():
                 title=f"{metric} ({level_name}) over time (mean ± 95% CI)",
             )
 
-    # Beta diversity time-series (distance to baseline)
-    for level_name, mat in [("species", species_mean), ("genus", genus_mean)]:
-        beta_df = distance_to_baseline(
-            matrix=mat,
-            metadata=meta,
-            metric="braycurtis",
-            time_col="collection_date",
-            group_cols=["site", "pre_or_post_fish"],
+    # NEW: Run beta diversity pipeline (multi-metric ordination + time-series + trajectories)
+    if args.run_beta:
+        beta_root = os.path.join(args.outdir, "beta_diversity")
+        os.makedirs(beta_root, exist_ok=True)
+
+        print("[BETA] Running beta diversity pipeline on species mean matrix...")
+        run_beta_pipeline(
+            matrix_df=species_mean,
+            metadata_df=meta,
+            outdir=os.path.join(beta_root, "species"),
+            metrics=args.beta_metrics,
+            permutations=args.permutations,
+            seed=args.seed,
+            label_max_points=args.label_max_points,
         )
-        beta_out = os.path.join(args.outdir, f"beta_distance_to_baseline_{level_name}_braycurtis.csv")
-        beta_df.to_csv(beta_out, index=False)
-        print("Saved:", beta_out)
+
+        print("[BETA] Running beta diversity pipeline on genus mean matrix...")
+        run_beta_pipeline(
+            matrix_df=genus_mean,
+            metadata_df=meta,
+            outdir=os.path.join(beta_root, "genus"),
+            metrics=args.beta_metrics,
+            permutations=args.permutations,
+            seed=args.seed,
+            label_max_points=args.label_max_points,
+        )
+
+        print("Saved beta diversity outputs to:", beta_root)
 
     print("completed")
 
 
 if __name__ == "__main__":
     main()
+
