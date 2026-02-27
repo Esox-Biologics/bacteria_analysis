@@ -19,7 +19,7 @@ from skbio.stats.ordination import pcoa
 
 
 # ============================================================
-# LOGICAL BLOCK 1: Small utilities
+# LOGICAL BLOCK 1: functional templates
 # ============================================================
 
 def normalize_species_name(name: str) -> str:
